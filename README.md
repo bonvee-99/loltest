@@ -2,6 +2,8 @@
 
 Load testing league of legends type game inspired by: https://www.riotgames.com/en/news/scalability-and-load-testing-valorant
 
+Why? To cure my league withdrawals
+
 ## Services
 - online status
 - parties (maybe just do solo queue for now, still use a party)
