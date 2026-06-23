@@ -10,6 +10,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/bvinnick/loltest/internal/httputil"
+	"github.com/bvinnick/loltest/internal/pgutil"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -34,7 +36,7 @@ func main() {
 
 	// Retry the initial connection: in docker-compose the DB may not be ready yet.
 	ctx := context.Background()
-	pool, err := connectWithRetry(ctx, dsn, 10, 2*time.Second)
+	pool, err := pgutil.ConnectWithRetry(ctx, dsn, 10, 2*time.Second)
 	if err != nil {
 		log.Fatalf("connecting to db: %v", err)
 	}
@@ -54,22 +56,6 @@ func main() {
 	}
 }
 
-func connectWithRetry(ctx context.Context, dsn string, attempts int, delay time.Duration) (*pgxpool.Pool, error) {
-	var lastErr error
-	for i := 0; i < attempts; i++ {
-		pool, err := pgxpool.New(ctx, dsn)
-		if err == nil {
-			if err = pool.Ping(ctx); err == nil {
-				return pool, nil
-			}
-			pool.Close()
-		}
-		lastErr = err
-		log.Printf("db not ready (attempt %d/%d): %v", i+1, attempts, err)
-		time.Sleep(delay)
-	}
-	return nil, lastErr
-}
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
 	if err := s.db.Ping(r.Context()); err != nil {
@@ -108,7 +94,7 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, u)
+	httputil.WriteJSON(w, http.StatusCreated, u)
 }
 
 func (s *server) getUser(w http.ResponseWriter, r *http.Request) {
@@ -128,11 +114,6 @@ func (s *server) getUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, u)
+	httputil.WriteJSON(w, http.StatusOK, u)
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
-}

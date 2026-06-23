@@ -30,6 +30,18 @@ docker compose up -d --build    # fresh db, schema.sql runs again
 > Later: once data is worth keeping, switch to a migration tool
 > (golang-migrate / goose) instead of wiping. See README scaling notes.
 
+## Go concepts
+
+### context.Context
+- `context.Background()` is an empty context — no deadline, no cancellation. Used in background goroutines (matchmaker loop, game timers) that aren't tied to any specific request.
+- HTTP handler contexts (`r.Context()`) carry the client's cancellation signal. If the client disconnects, the context is cancelled and any in-flight DB queries or outbound HTTP calls using that context can abort early rather than running to completion for nobody.
+
+### Transactions and FOR UPDATE SKIP LOCKED
+- Postgres default isolation level is Read Committed — each statement sees a fresh snapshot of committed data. This means two transactions can read the same rows before either commits, so a transaction alone does not prevent two matchmaker instances from claiming the same players.
+- `FOR UPDATE` locks the selected rows until the transaction commits, blocking anyone else from touching them.
+- `SKIP LOCKED` makes a competing transaction skip already-locked rows instead of waiting — so a second matchmaker instance moves on to find different players rather than stacking up.
+- Alternative: Serializable isolation would detect the conflict and abort one transaction automatically, but requires retry logic and is more expensive.
+
 ## Poke the running stack
 
 ```bash

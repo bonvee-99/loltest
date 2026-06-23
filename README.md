@@ -44,6 +44,7 @@ For example, when a party queues up for a ranked game, the parties service will 
 - multiple instances of each microservice
 - caching + invalidation (TTL ?)
 - auto scaling
+- right now players are polling (both when in queue and potentially when in a match). bad
 
 ## Load Test 'Harness'
 Essentially a harness is responsible for creating a player pool with each player having some scenario.
@@ -56,3 +57,9 @@ Idle players in the pool are picked up and put into a scenario like (matchmaking
 - create a scenario interface that way we can have multiple subtypes (only 1 for now)
 1. matchmaking: join a party, queue up for a match, join a match
 2. check stats: check my match history, look up other user profiles + their match histories
+
+### Unsure
+- once a player joins a game session, how does the harness know when the game is over so it can return the player to the pool?
+  - option A: player polls GET /sessions/{id} until status = "finished", then returns to pool
+  - option B: skip polling entirely — harness just waits a fixed duration (match length) before returning the player
+  - option A is more realistic but adds polling load to the game service; option B is simpler but less accurate
