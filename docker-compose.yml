@@ -1,0 +1,30 @@
+services:
+  profile-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: loltest
+      POSTGRES_PASSWORD: loltest
+      POSTGRES_DB: profile
+    volumes:
+      - profile-db-data:/var/lib/postgresql/data
+      - ./cmd/profile/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loltest -d profile"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+
+  profile:
+    build:
+      context: .
+      dockerfile: cmd/profile/Dockerfile
+    environment:
+      DATABASE_URL: postgres://loltest:loltest@profile-db:5432/profile
+    ports:
+      - "8080:8080"
+    depends_on:
+      profile-db:
+        condition: service_healthy
+
+volumes:
+  profile-db-data:

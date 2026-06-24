@@ -1,0 +1,6 @@
+/bin/
+*.exe
+.env
+
+# IntelliJ / GoLand project files
+.idea/
