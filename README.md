@@ -81,8 +81,6 @@ curl localhost:18081/queue/<id>/status
 docker compose --profile harness up --build harness
 ```
 
-See [cheatsheet.md](cheatsheet.md) for more commands and design notes.
-
 ## Roadmap
 
 Built and working today: the six services above, per-service databases,
