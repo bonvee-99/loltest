@@ -1,65 +1,109 @@
 # Loltest
 
-Load testing league of legends type game inspired by: https://www.riotgames.com/en/news/scalability-and-load-testing-valorant
+A microservice game backend in Go - matchmaking, presence, profiles, and match
+history - with a built-in load-test harness that simulates thousands of
+concurrent players. Inspired by Riot's writeup on
+[scalability and load testing Valorant](https://www.riotgames.com/en/news/scalability-and-load-testing-valorant).
 
-Why? To cure my league withdrawals
+> **Status: active WIP.** The core services below are built and run end to end
+> under Docker Compose. I'm actively extending it - see [Roadmap](#roadmap).
+
+## What it does
+
+A party of players queues for a ranked match. Matchmaking groups same-rank
+players into a match, the game service stands up a session and runs it to
+completion, and results are dumped to match history. The harness drives the
+whole thing under load.
+
+```
+                       ┌─────────────┐
+        players ─────▶ │  matchmaking│ ──forms match──▶ ┌──────┐
+                       │   (queue)   │                  │ game │
+                       └──────┬──────┘                  └───┬──┘
+                              │ rank lookup                 │ results
+                              ▼                             ▼
+                       ┌──────────┐               ┌───────────────┐
+                       │ profile  │               │ match history │
+                       └──────────┘               └───────────────┘
+
+        players ──heartbeat──▶ ┌──────────┐
+                               │ presence │  (Redis TTL keys)
+                               └──────────┘
+```
 
 ## Services
-- online status
-- parties (maybe just do solo queue for now, still use a party)
-- profile service: username, rank?, etc
-- skill ratings: checks if players are the same rank ?
-- match making
-~~- champion selection (maybe skip this. kinda complicated)~~
-- match history
 
-### Game Servers
-- matchmaking service creates a game with the whitelisted players. whitelisted players can then join. game ends after X minutes.
-- dumps random results to match history (winner, game length, date, etc)
+| Service | Port | Store | Responsibility |
+|---|---|---|---|
+| **profile** | 18080 | Postgres | Users: create, look up, rank |
+| **matchmaking** | 18081 | Postgres | Queue players, form same-rank matches |
+| **game** | 18082 | in-memory | Session lifecycle: fill → run → report results |
+| **matchhistory** | 18083 | Postgres | Record matches, per-player history & aggregate stats |
+| **presence** | 18084 | Redis | Online tracking via heartbeat + TTL |
+| **harness** | - | - | Load generator: spins up N concurrent bot players |
 
-party -> skill rankings (are these players the same rank)
-party -> matchmaking (put us in rank X's queue)
+Each stateful service owns its own database (one Postgres instance per service,
+Redis for presence) - no shared schema.
 
-For example, when a party queues up for a ranked game, the parties service will ask the skill ratings service to verify that the players in the party are within the allowed rank spread to play a competitive match together. If so, it will then ask the matchmaking service to add the party to the competitive queue. (user -> party service -> skill ratings service AND match making service)
+## Engineering highlights
 
-### Simplifications
-- users will have a rank when created. No ranked placements.
-- no role selection. whole other issue
-- limited champion pool
-- when creating a lobby we just create some id ? any user can join - dont need to be friends
+A few things in here worth a closer look:
 
-### Unsure
-- some routes are private to users and some are not. how do we do this ? services probably need their own auth key?
+- **Concurrency-safe matchmaking.** Matches are formed inside a transaction using
+  `SELECT … FOR UPDATE SKIP LOCKED`, so multiple matchmaking instances can run in
+  parallel without ever claiming the same player twice. (See
+  `cmd/matchmaking/main.go` and the [cheatsheet](cheatsheet.md) for the why.)
+- **Race-free session lifecycle.** The game service coordinates join-timeout vs.
+  match-fill under a single mutex so a last-instant join can't fill a match that's
+  already been abandoned (`waitForPlayers` in `cmd/game/main.go`).
+- **Presence as heartbeat + TTL.** Each `PUT /heartbeat` refreshes a per-user
+  Redis key; offline needs no tracking because the key just expires. `GET /online`
+  is a single `DBSIZE`.
+- **Idempotent result recording.** Match history is idempotent on match id
+  (`ON CONFLICT DO NOTHING`), so a retried report can't double-write.
+- **Realistic load generation.** The harness pools one HTTP connection per
+  simulated player and staggers heartbeat ticks - without pooling, a single
+  process churns thousands of short-lived connections and exhausts the local port
+  forwarder.
 
-## Logging
-- prometheus/grafana
+## Running it
 
-## Scaling things
-#### V1
-- 1 db per microservice
-- no caching
+```bash
+docker compose up -d --build          # start all services + databases
+curl localhost:18080/health           # profile service
 
-#### Later
-- shard db per microservice (maybe 2 or 4)
-- multiple instances of each microservice
-- caching + invalidation (TTL ?)
-- auto scaling
-- right now players are polling (both when in queue and potentially when in a match). bad
+# create a user, queue them, watch matchmaking
+curl -X POST localhost:18080/users -d '{"username":"faker","rank":"Gold"}'
+curl -X POST localhost:18081/queue   -d '{"user_id":"<id>"}'
+curl localhost:18081/queue/<id>/status
 
-## Load Test 'Harness'
-Essentially a harness is responsible for creating a player pool with each player having some scenario.
-Idle players in the pool are picked up and put into a scenario like (matchmaking scenario)
-1. player: healthchecks, helper functions for any functionality (calling services)
-2. scenario: user A makes party, starts the queue, joins champion select, chooses player, locks in
-3. player pool: creates idle players, and assigns them to scenarios. puts back into pool when done
+# run the load harness (1000s of bot players heartbeating)
+docker compose --profile harness up --build harness
+```
 
-### Plan
-- create a scenario interface that way we can have multiple subtypes (only 1 for now)
-1. matchmaking: join a party, queue up for a match, join a match
-2. check stats: check my match history, look up other user profiles + their match histories
+See [cheatsheet.md](cheatsheet.md) for more commands and design notes.
 
-### Unsure
-- once a player joins a game session, how does the harness know when the game is over so it can return the player to the pool?
-  - option A: player polls GET /sessions/{id} until status = "finished", then returns to pool
-  - option B: skip polling entirely - harness just waits a fixed duration (match length) before returning the player
-  - option A is more realistic but adds polling load to the game service; option B is simpler but less accurate
+## Roadmap
+
+Built and working today: the six services above, per-service databases,
+concurrency-safe matchmaking, full match lifecycle, and the load harness.
+
+Next, in roughly the order I'm tackling them:
+
+- **Tests + CI** - unit and integration coverage (testcontainers for
+  Postgres/Redis), GitHub Actions running build/vet/test.
+- **Observability** - Prometheus `/metrics` (request rate, latency histograms,
+  queue depth) + a Grafana dashboard, to actually *see* behavior under harness load.
+- **Resilience** - retry/requeue when the game service is unreachable; the result
+  report currently logs and drops on failure.
+- **Scaling experiments** - multiple instances per service, sharded databases,
+  read caching with TTL invalidation. A migration tool (goose / golang-migrate) to
+  replace the wipe-and-reinit dev flow.
+- **Realism** - parties (not just solo queue), a skill-rating check for legal rank
+  spread, and connection-as-presence (WebSocket) instead of HTTP heartbeat polling.
+
+## Design assumptions
+
+Deliberately simplified to keep the focus on the distributed-systems mechanics:
+players are created with a fixed rank (no placements), there's no role or champion
+selection.
