@@ -18,6 +18,15 @@ import (
 
 var ranks = []string{"Iron", "Bronze", "Silver", "Gold", "Platinum", "Emerald", "Diamond", "Master", "Challenger"}
 
+func validRank(rank string) bool {
+	for _, r := range ranks {
+		if r == rank {
+			return true
+		}
+	}
+	return false
+}
+
 type server struct {
 	db *pgxpool.Pool
 }
@@ -34,7 +43,6 @@ func main() {
 		log.Fatal("DATABASE_URL is required")
 	}
 
-	// Retry the initial connection: in docker-compose the DB may not be ready yet.
 	ctx := context.Background()
 	pool, err := pgutil.ConnectWithRetry(ctx, dsn, 10, 2*time.Second)
 	if err != nil {
@@ -56,7 +64,7 @@ func main() {
 	}
 }
 
-
+// GET /health
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
 	if err := s.db.Ping(r.Context()); err != nil {
 		http.Error(w, "db unavailable", http.StatusServiceUnavailable)
@@ -66,9 +74,12 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("ok"))
 }
 
+// POST /users
+// body: {"username": "<name>", "rank": "<rank>"}  (rank optional; random if omitted)
 func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username string `json:"username"`
+		Rank     string `json:"rank"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
@@ -79,9 +90,17 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rank := req.Rank
+	if rank == "" {
+		rank = ranks[rand.Intn(len(ranks))]
+	} else if !validRank(rank) {
+		http.Error(w, "invalid rank", http.StatusBadRequest)
+		return
+	}
+
 	u := User{
 		Username: req.Username,
-		Rank:     ranks[rand.Intn(len(ranks))],
+		Rank:     rank,
 	}
 
 	err := s.db.QueryRow(r.Context(),
@@ -97,6 +116,7 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusCreated, u)
 }
 
+// GET /users/{id}
 func (s *server) getUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
@@ -116,4 +136,3 @@ func (s *server) getUser(w http.ResponseWriter, r *http.Request) {
 
 	httputil.WriteJSON(w, http.StatusOK, u)
 }
-

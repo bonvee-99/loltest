@@ -13,28 +13,26 @@ import (
 	"time"
 
 	"github.com/bvinnick/loltest/internal/httputil"
-	"github.com/google/uuid"
 	"github.com/bvinnick/loltest/internal/pgutil"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
-	defaultMatchSize    = 10
-	defaultMatchMinutes = 30
-	matchmakerInterval  = time.Second
+	defaultMatchSize   = 10
+	matchmakerInterval = time.Second
 )
 
 var errUserNotFound = errors.New("user not found")
 
 type server struct {
-	db            *pgxpool.Pool
-	httpClient    *http.Client
-	profileURL    string
-	gameURL       string
-	matchSize     int
-	matchDuration time.Duration
+	db         *pgxpool.Pool
+	httpClient *http.Client
+	profileURL string
+	gameURL    string
+	matchSize  int
 }
 
 func main() {
@@ -59,13 +57,6 @@ func main() {
 		}
 	}
 
-	matchMinutes := defaultMatchMinutes
-	if v := os.Getenv("MATCH_DURATION_MINUTES"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			matchMinutes = n
-		}
-	}
-
 	ctx := context.Background()
 	pool, err := pgutil.ConnectWithRetry(ctx, dsn, 10, 2*time.Second)
 	if err != nil {
@@ -74,12 +65,11 @@ func main() {
 	defer pool.Close()
 
 	srv := &server{
-		db:            pool,
-		httpClient:    &http.Client{Timeout: 5 * time.Second},
-		profileURL:    profileURL,
-		gameURL:       gameURL,
-		matchSize:     matchSize,
-		matchDuration: time.Duration(matchMinutes) * time.Minute,
+		db:         pool,
+		httpClient: &http.Client{Timeout: 5 * time.Second},
+		profileURL: profileURL,
+		gameURL:    gameURL,
+		matchSize:  matchSize,
 	}
 
 	go srv.runMatchmaker(ctx)
@@ -91,12 +81,13 @@ func main() {
 	mux.HandleFunc("DELETE /queue/{user_id}", srv.leaveQueue)
 
 	addr := ":8081"
-	log.Printf("matchmaking service listening on %s (match_size=%d, match_duration=%v)", addr, matchSize, srv.matchDuration)
+	log.Printf("matchmaking service listening on %s (match_size=%d)", addr, matchSize)
 	if err := http.ListenAndServe(addr, mux); err != nil {
 		log.Fatal(err)
 	}
 }
 
+// GET /health
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
 	if err := s.db.Ping(r.Context()); err != nil {
 		http.Error(w, "db unavailable", http.StatusServiceUnavailable)
@@ -107,8 +98,9 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /queue
-// Looks up the player's rank from the profile service, then adds them to the queue.
-// Returns immediately — clients poll GET /queue/{user_id}/status for match results.
+// body: {"user_id": "<id>"}
+// Looks up the player's rank from the profile service, then queues them.
+// Returns immediately; clients poll GET /queue/{user_id}/status for results.
 func (s *server) joinQueue(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		UserID string `json:"user_id"`
@@ -249,7 +241,7 @@ func (s *server) tryFormOneMatch(ctx context.Context) (bool, error) {
 		ORDER BY queued_at
 		LIMIT $2
 		FOR UPDATE SKIP LOCKED
-	`, rank, s.matchSize) // SKIP LOCKED lets multiple matchmaking instances run safely — each skips rows another instance has already claimed
+	`, rank, s.matchSize) // SKIP LOCKED lets multiple matchmaking instances run safely - each skips rows another instance has already claimed
 	if err != nil {
 		return false, err
 	}
@@ -325,9 +317,8 @@ func (s *server) fetchRank(ctx context.Context, userID string) (string, error) {
 
 func (s *server) callGameService(ctx context.Context, matchID string, playerIDs []string) error {
 	body, err := json.Marshal(map[string]any{
-		"id":               matchID,
-		"player_ids":       playerIDs,
-		"duration_minutes": int(s.matchDuration.Minutes()),
+		"id":         matchID,
+		"player_ids": playerIDs,
 	})
 	if err != nil {
 		return err

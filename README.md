@@ -61,5 +61,5 @@ Idle players in the pool are picked up and put into a scenario like (matchmaking
 ### Unsure
 - once a player joins a game session, how does the harness know when the game is over so it can return the player to the pool?
   - option A: player polls GET /sessions/{id} until status = "finished", then returns to pool
-  - option B: skip polling entirely — harness just waits a fixed duration (match length) before returning the player
+  - option B: skip polling entirely - harness just waits a fixed duration (match length) before returning the player
   - option A is more realistic but adds polling load to the game service; option B is simpler but less accurate

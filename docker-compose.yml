@@ -5,6 +5,8 @@ services:
       POSTGRES_USER: loltest
       POSTGRES_PASSWORD: loltest
       POSTGRES_DB: profile
+    ports:
+      - "15432:5432"
     volumes:
       - profile-db-data:/var/lib/postgresql/data
       - ./cmd/profile/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
@@ -21,7 +23,8 @@ services:
     environment:
       DATABASE_URL: postgres://loltest:loltest@profile-db:5432/profile
     ports:
-      - "8080:8080"
+      # host 808x collides with other local services (e.g. nextcloud); publish on 1808x
+      - "18080:8080"
     depends_on:
       profile-db:
         condition: service_healthy
@@ -32,6 +35,8 @@ services:
       POSTGRES_USER: loltest
       POSTGRES_PASSWORD: loltest
       POSTGRES_DB: matchmaking
+    ports:
+      - "15433:5432"
     volumes:
       - matchmaking-db-data:/var/lib/postgresql/data
       - ./cmd/matchmaking/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
@@ -50,9 +55,8 @@ services:
       PROFILE_SERVICE_URL: http://profile:8080
       GAME_SERVICE_URL: http://game:8082
       MATCH_SIZE: "10"
-      MATCH_DURATION_MINUTES: "30"
     ports:
-      - "8081:8081"
+      - "18081:8081"
     depends_on:
       matchmaking-db:
         condition: service_healthy
@@ -65,9 +69,84 @@ services:
     build:
       context: .
       dockerfile: cmd/game/Dockerfile
+    environment:
+      MATCH_HISTORY_SERVICE_URL: http://matchhistory:8083
     ports:
-      - "8082:8082"
+      - "18082:8082"
+    depends_on:
+      matchhistory:
+        condition: service_started
+
+  matchhistory-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: loltest
+      POSTGRES_PASSWORD: loltest
+      POSTGRES_DB: matchhistory
+    ports:
+      - "15434:5432"
+    volumes:
+      - matchhistory-db-data:/var/lib/postgresql/data
+      - ./cmd/matchhistory/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loltest -d matchhistory"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+
+  matchhistory:
+    build:
+      context: .
+      dockerfile: cmd/matchhistory/Dockerfile
+    environment:
+      DATABASE_URL: postgres://loltest:loltest@matchhistory-db:5432/matchhistory
+    ports:
+      - "18083:8083"
+    depends_on:
+      matchhistory-db:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "16379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+
+  presence:
+    build:
+      context: .
+      dockerfile: cmd/presence/Dockerfile
+    environment:
+      REDIS_ADDR: redis:6379
+    ports:
+      - "18084:8084"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  harness:
+    build:
+      context: .
+      dockerfile: cmd/harness/Dockerfile
+    environment:
+      PROFILE_SERVICE_URL: http://profile:8080
+      PRESENCE_SERVICE_URL: http://presence:8084
+      PLAYER_COUNT: "10"
+      PLAYER_RANK: Gold
+      HEARTBEAT_INTERVAL_MS: "500"
+    profiles:
+      - harness
+    depends_on:
+      profile:
+        condition: service_started
+      presence:
+        condition: service_started
 
 volumes:
   profile-db-data:
   matchmaking-db-data:
+  matchhistory-db-data:
