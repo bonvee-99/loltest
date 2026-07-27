@@ -16,7 +16,6 @@ import (
 	"github.com/bvinnick/loltest/internal/pgutil"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -121,17 +120,26 @@ func (s *server) joinQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = s.db.Exec(r.Context(),
-		`INSERT INTO queue (user_id, rank) VALUES ($1, $2)`,
-		req.UserID, rank,
-	)
+	// Upsert so a player whose last match is over can re-queue: a row left in
+	// 'matched' state is reset to 'waiting'. A row that's still 'waiting' (a
+	// double-join) fails the WHERE, updates nothing, and is reported as a 409.
+	// NOTE: this trusts the client to only re-queue once their match is over -
+	// nothing here stops a player still in an active game from re-queuing. Making
+	// that airtight would require the game service to tell us when a match ends.
+	tag, err := s.db.Exec(r.Context(), `
+		INSERT INTO queue (user_id, rank, status, match_id, queued_at)
+		VALUES ($1, $2, 'waiting', NULL, NOW())
+		ON CONFLICT (user_id) DO UPDATE
+			SET rank = EXCLUDED.rank, status = 'waiting', match_id = NULL, queued_at = NOW()
+			WHERE queue.status = 'matched'
+	`, req.UserID, rank)
 	if err != nil {
-		if isUniqueViolation(err) {
-			http.Error(w, "already in queue", http.StatusConflict)
-			return
-		}
 		log.Printf("joinQueue %s: %v", req.UserID, err)
 		http.Error(w, "could not join queue", http.StatusInternalServerError)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		http.Error(w, "already in queue", http.StatusConflict)
 		return
 	}
 
@@ -338,11 +346,6 @@ func (s *server) callGameService(ctx context.Context, matchID string, playerIDs 
 		return fmt.Errorf("game service: status %d", resp.StatusCode)
 	}
 	return nil
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 func newMatchID() string {

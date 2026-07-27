@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"net/http"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -15,9 +16,9 @@ import (
 )
 
 const (
-	minMatchMinutes = 15
-	maxMatchMinutes = 60
-	joinTimeout     = 2 * time.Minute
+	defaultMinMatchSeconds = 15 * 60
+	defaultMaxMatchSeconds = 60 * 60
+	joinTimeout            = 2 * time.Minute
 )
 
 type sessionStatus string
@@ -42,10 +43,12 @@ type session struct {
 }
 
 type server struct {
-	mu         sync.RWMutex
-	sessions   map[string]*session
-	httpClient *http.Client
-	historyURL string
+	mu              sync.RWMutex
+	sessions        map[string]*session
+	httpClient      *http.Client
+	historyURL      string
+	minMatchSeconds int
+	maxMatchSeconds int
 }
 
 func main() {
@@ -54,11 +57,23 @@ func main() {
 		log.Fatal("MATCH_HISTORY_SERVICE_URL is required")
 	}
 
-	srv := &server{
-		sessions:   make(map[string]*session),
-		httpClient: &http.Client{Timeout: 5 * time.Second},
-		historyURL: historyURL,
+	minSeconds := envIntOr("MATCH_MIN_SECONDS", defaultMinMatchSeconds)
+	maxSeconds := envIntOr("MATCH_MAX_SECONDS", defaultMaxMatchSeconds)
+	if minSeconds < 1 {
+		minSeconds = 1
 	}
+	if maxSeconds < minSeconds {
+		maxSeconds = minSeconds
+	}
+
+	srv := &server{
+		sessions:        make(map[string]*session),
+		httpClient:      &http.Client{Timeout: 5 * time.Second},
+		historyURL:      historyURL,
+		minMatchSeconds: minSeconds,
+		maxMatchSeconds: maxSeconds,
+	}
+	log.Printf("match length between %ds and %ds", minSeconds, maxSeconds)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", srv.health)
@@ -122,14 +137,14 @@ func (s *server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	matchMinutes := minMatchMinutes + rand.Intn(maxMatchMinutes-minMatchMinutes+1)
+	matchSeconds := s.minMatchSeconds + rand.Intn(s.maxMatchSeconds-s.minMatchSeconds+1)
 
 	sess := &session{
 		id:        req.ID,
 		whitelist: make(map[string]bool, len(req.PlayerIDs)),
 		joined:    make(map[string]bool),
 		status:    statusWaiting,
-		duration:  time.Duration(matchMinutes) * time.Minute,
+		duration:  time.Duration(matchSeconds) * time.Second,
 		createdAt: time.Now(),
 		filled:    make(chan struct{}),
 	}
@@ -330,4 +345,13 @@ func (s *server) reportResults(sess *session) {
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		log.Printf("session %s: match history returned status %d", sess.id, resp.StatusCode)
 	}
+}
+
+func envIntOr(key string, def int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
 }

@@ -54,7 +54,7 @@ services:
       DATABASE_URL: postgres://loltest:loltest@matchmaking-db:5432/matchmaking
       PROFILE_SERVICE_URL: http://profile:8080
       GAME_SERVICE_URL: http://game:8082
-      MATCH_SIZE: "10"
+      MATCH_SIZE: "${MATCH_SIZE:-10}"
     ports:
       - "18081:8081"
     depends_on:
@@ -71,6 +71,8 @@ services:
       dockerfile: cmd/game/Dockerfile
     environment:
       MATCH_HISTORY_SERVICE_URL: http://matchhistory:8083
+      MATCH_MIN_SECONDS: "${MATCH_MIN_SECONDS:-25}"
+      MATCH_MAX_SECONDS: "${MATCH_MAX_SECONDS:-35}"
     ports:
       - "18082:8082"
     depends_on:
@@ -135,15 +137,30 @@ services:
     environment:
       PROFILE_SERVICE_URL: http://profile:8080
       PRESENCE_SERVICE_URL: http://presence:8084
-      PLAYER_COUNT: "10"
-      PLAYER_RANK: Gold
-      HEARTBEAT_INTERVAL_MS: "500"
+      MATCHMAKING_SERVICE_URL: http://matchmaking:8081
+      GAME_SERVICE_URL: http://game:8082
+      MATCH_HISTORY_SERVICE_URL: http://matchhistory:8083
+      PLAYER_COUNT: "${PLAYER_COUNT:-1000}"
+      PLAYER_RANK: "${PLAYER_RANK:-Gold}"
+      RANDOM_RANKS: "${RANDOM_RANKS:-false}"
+      HEARTBEAT_INTERVAL_MS: "${HEARTBEAT_INTERVAL_MS:-500}"
+      PLAY_MATCHES: "${PLAY_MATCHES:-true}"
+      MATCH_LIMIT: "${MATCH_LIMIT:-0}"
+      QUEUE_POLL_INTERVAL_MS: "${QUEUE_POLL_INTERVAL_MS:-1000}"
+      SESSION_POLL_INTERVAL_MS: "${SESSION_POLL_INTERVAL_MS:-1000}"
+      REQUEUE_DELAY_MS: "${REQUEUE_DELAY_MS:-2000}"
     profiles:
       - harness
     depends_on:
       profile:
         condition: service_started
       presence:
+        condition: service_started
+      matchmaking:
+        condition: service_started
+      game:
+        condition: service_started
+      matchhistory:
         condition: service_started
 
 volumes:
